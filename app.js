@@ -83,35 +83,43 @@
   // catalogue filtering (home)
   const grid = $('[data-grid]');
   if (grid) {
-    const cards = $$('[data-book]', grid);
     const q = $('[data-filter-q]'), lang = $('[data-filter-lang]'), sort = $('[data-sort]');
     const count = $('[data-count]'), empty = $('[data-empty]');
-    let subject = '', expanded = false;
-    const PAGE = 20;
+    let subject = '', limit = 20;
+    const PAGE = 20, MORE = 40;
     const moreBtn = $('[data-more]');
-    moreBtn.addEventListener('click', () => { expanded = true; apply(false); });
-    const apply = (push = true) => {
+    const e = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const full = b => (b.s ? `${b.t}: ${b.s}` : b.t);
+    const hi = b => b.l === 'Hindi';
+    // same markup as card() in build.mjs
+    const cardHtml = b => `<article class="card" style="--c:${b.col};--a:${b.acc}" data-book>
+  <a href="${b.u}" class="card-link" aria-label="${e(full(b))}">
+    <div class="card-cover"><img class="cover" src="${b.c}" srcset="${b.c} 320w, ${b.cl} 640w" sizes="(max-width:600px) 45vw, 220px" alt="Cover of ${e(full(b))} by ${e(b.a)}" width="320" height="${b.h}" loading="lazy" decoding="async"><span class="badge">${hi(b) ? 'हिन्दी' : (b.y >= 2025 ? 'New ' : '') + b.y}</span><span class="card-peek">View book →</span></div>
+    <div class="card-body">
+      <h3 class="card-title${hi(b) ? ' deva' : ''}"${hi(b) ? ' lang="hi"' : ''}>${e(b.t)}</h3>
+      ${b.s ? `<p class="card-sub">${e(b.s)}</p>` : ''}
+      <p class="card-author">${e(b.a)}</p>
+      <p class="card-meta"><span>ISBN ${e(b.i)}</span></p>
+      <p class="chips">${b.sub.map(x => `<span class="chip">${e(x)}</span>`).join('')}</p>
+    </div>
+  </a>
+</article>`;
+    moreBtn.addEventListener('click', () => { limit += MORE; apply(false); });
+    const apply = (push = true, reset = false) => {
+      if (reset) limit = PAGE;
       const terms = norm(q.value).replace(/-/g, '').split(/\s+/).filter(Boolean);
-      let shown = 0;
-      cards.forEach(c => {
-        const hay = norm(`${c.dataset.title} ${c.dataset.author} ${c.dataset.subjects} ${c.dataset.lang}`).replace(/-/g, '') + ' ' + c.dataset.isbn;
-        const ok = terms.every(t => hay.includes(t))
-          && (!subject || c.dataset.subjects.split('|').includes(subject))
-          && (!lang.value || c.dataset.lang === lang.value);
-        c.hidden = !ok;
-        if (ok) shown++;
+      const res = books.filter(b => {
+        const hay = norm(`${b.t} ${b.s} ${b.a} ${b.ad} ${b.sub.join(' ')} ${b.f} ${b.l}`).replace(/-/g, '') + ' ' + b.d;
+        return terms.every(t => hay.includes(t)) && (!subject || b.sub.includes(subject)) && (!lang.value || b.l === lang.value);
       });
-      const key = { title: c => c.dataset.title, 'title-desc': c => c.dataset.title, author: c => c.dataset.author }[sort.value];
-      const sorted = sort.value === 'featured' ? [...cards].sort((a, b) => a.dataset.order - b.dataset.order)
-        : [...cards].sort((a, b) => key(a).localeCompare(key(b)) * (sort.value === 'title-desc' ? -1 : 1));
-      sorted.forEach(c => grid.append(c));
+      const key = { title: b => norm(full(b)), 'title-desc': b => norm(full(b)), author: b => norm(b.a) }[sort.value];
+      if (sort.value === 'featured') res.sort((a, b) => a.o - b.o);
+      else res.sort((a, b) => key(a).localeCompare(key(b)) * (sort.value === 'title-desc' ? -1 : 1));
       const filtered = terms.length || subject || lang.value;
-      count.textContent = filtered && shown ? 'Matching books' : '';
-      empty.hidden = shown > 0;
-      // show the first PAGE books until "Show more" (all matches when filtering)
-      let n = 0;
-      [...grid.children].forEach(c => { if (!c.hidden) { n++; c.classList.toggle('is-more', !filtered && !expanded && n > PAGE); } });
-      moreBtn.hidden = filtered || expanded || n <= PAGE;
+      count.textContent = filtered && res.length ? `${res.length} matching book${res.length === 1 ? '' : 's'}` : '';
+      empty.hidden = res.length > 0;
+      grid.innerHTML = res.slice(0, limit).map(cardHtml).join('');
+      moreBtn.hidden = res.length <= limit;
       if (push) {
         const p = new URLSearchParams();
         if (q.value) p.set('q', q.value);
@@ -125,11 +133,11 @@
       subject = s;
       $$('[data-filter-subject]').forEach(b => b.classList.toggle('is-on', b.dataset.filterSubject === s));
     };
-    q.addEventListener('input', () => apply());
-    lang.addEventListener('change', () => apply());
-    sort.addEventListener('change', () => apply());
-    $$('[data-filter-subject]').forEach(b => b.addEventListener('click', () => { setSubject(b.dataset.filterSubject); apply(); }));
-    $('[data-reset]').addEventListener('click', () => { q.value = ''; lang.value = ''; sort.value = 'featured'; setSubject(''); apply(); });
+    q.addEventListener('input', () => apply(true, true));
+    lang.addEventListener('change', () => apply(true, true));
+    sort.addEventListener('change', () => apply(true, true));
+    $$('[data-filter-subject]').forEach(b => b.addEventListener('click', () => { setSubject(b.dataset.filterSubject); apply(true, true); }));
+    $('[data-reset]').addEventListener('click', () => { q.value = ''; lang.value = ''; sort.value = 'featured'; setSubject(''); apply(true, true); });
 
     // hero search → filter catalogue
     $('[data-hero-search]')?.addEventListener('submit', e => {
@@ -163,7 +171,7 @@
     const raw = input.value.trim();
     const terms = norm(raw).replace(/-/g, '').split(/\s+/).filter(Boolean);
     const res = books.filter(b => {
-      const hay = norm(`${b.t} ${b.s} ${b.a} ${b.ad} ${b.sub.join(' ')} ${b.l}`).replace(/-/g, '') + ' ' + b.d;
+      const hay = norm(`${b.t} ${b.s} ${b.a} ${b.ad} ${b.sub.join(' ')} ${b.f} ${b.l}`).replace(/-/g, '') + ' ' + b.d;
       return terms.every(t => hay.includes(t));
     }).slice(0, 8);
     active = 0;
